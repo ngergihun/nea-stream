@@ -12,6 +12,7 @@ import traceback
 from PyQt5 import QtCore, QtWidgets
 import pyqtgraph as pg
 
+from config_file import SETTINGS, load_settings, save_settings
 from vs_theme import THEMES, apply_theme, button_icon, set_dark_title_bar, style_axes
 
 LEFT, RIGHT = QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea
@@ -108,10 +109,10 @@ def connection_panel():
     sdk_dir = QtWidgets.QLineEdit(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Neaspec", "neaSCAN", "Python"))
     sdk_dir.setPlaceholderText("Empty = use nea_tools")
     sdk_dir.setToolTip("Only used if the SDK DLL folder is given as well.")
-    host = QtWidgets.QLineEdit("")
-    fingerprint = QtWidgets.QLineEdit("")
+    host = QtWidgets.QLineEdit()
+    host.setPlaceholderText("Server name or address")
+    fingerprint = QtWidgets.QLineEdit()
     fingerprint.setPlaceholderText("Controller fingerprint / UUID")
-    fingerprint.setCursorPosition(0)  # show its beginning when it does not fit
     dll_dir = QtWidgets.QLineEdit()
     dll_dir.setPlaceholderText("Empty = find local neaSCAN")
     form.addRow("Database host", host)
@@ -308,8 +309,12 @@ class AppWindow(QtWidgets.QMainWindow):
 
         self.connect_button = push_button("Connect", self.toggle_connection)
         self.connection_panel, self.connection_fields = connection_panel()
+        self.uses_settings = not connection_note
+        self.saved_settings = {}
         shown = self.connection_panel
-        if connection_note:
+        if self.uses_settings:
+            self.load_connection_settings()
+        else:
             shown, form = form_panel()
             form.addRow(WrappedLabel(connection_note))
         self.connection_window = self.add_tool_window("Connection", shown, RIGHT)
@@ -464,7 +469,7 @@ class AppWindow(QtWidgets.QMainWindow):
         elif action == "connect":
             self.source_name = result
             self.set_connected(True)
-            self.show_status("Connected to " + result)
+            self.show_status("Connected to " + result + self.save_connection_settings())
         else:
             self.set_connected(False)
             self.show_status(". ".join(["Disconnected", *(page.note for page in self.pages if page.note)]))
@@ -491,6 +496,48 @@ class AppWindow(QtWidgets.QMainWindow):
 
     # Connection
 
+    def connection_settings(self):
+        return {name: field.text().strip() for name, field in zip(SETTINGS, self.connection_fields)}
+
+    def load_connection_settings(self):
+        """Fill in the connection settings saved in config.ini, if any."""
+        try:
+            self.saved_settings = load_settings()
+        except RuntimeError as exc:
+            self.show_status(str(exc))
+        for name, field in zip(SETTINGS, self.connection_fields):
+            if name in self.saved_settings:
+                field.setText(self.saved_settings[name])
+                field.setCursorPosition(0)  # show its beginning when it does not fit
+
+    def save_connection_settings(self):
+        """Save settings that have just worked. Return a text to add to the status, empty if nothing was saved."""
+        settings = self.connection_settings()
+        if not self.uses_settings or settings == self.saved_settings:
+            return ""
+        try:
+            save_settings(settings)
+        except OSError as exc:
+            return f". Could not save the connection settings: {exc}"
+        self.saved_settings = settings
+        return ". Connection settings saved to config.ini"
+
+    def connection_settings_complete(self):
+        """Return whether the required settings are given; if not, tell the user which ones are missing."""
+        settings = self.connection_settings()
+        labels = {"host": "Database host", "fingerprint": "Controller fingerprint"}
+        missing = [name for name in labels if not settings[name]]
+        if not missing:
+            return True
+        self.connection_window.show()
+        self.connection_fields[SETTINGS.index(missing[0])].setFocus()
+        QtWidgets.QMessageBox.critical(
+            self, "Connection settings missing",
+            "Not set: " + ", ".join(labels[name] for name in missing) + ".\n\n"
+            "Enter the missing values in the Connection panel. They are saved to config.ini on this computer "
+            "after the first successful connection.")
+        return False
+
     def set_connected(self, connected):
         self.connected = connected
         for page in self.pages:
@@ -499,9 +546,9 @@ class AppWindow(QtWidgets.QMainWindow):
     def toggle_connection(self):
         if self.connected:
             self.disconnect_instrument()
-        else:
-            self.start("connect", self.instrument.connect,
-                       tuple(field.text().strip() for field in self.connection_fields), "Connecting...")
+        elif not self.uses_settings or self.connection_settings_complete():
+            self.start("connect", self.instrument.connect, tuple(self.connection_settings().values()),
+                       "Connecting...")
 
     def disconnect_instrument(self):
         for page in self.pages:

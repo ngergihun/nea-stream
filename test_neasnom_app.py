@@ -30,7 +30,7 @@ class ExclusiveUseTest(unittest.TestCase):
         cls.app.setOrganizationName("test")
 
     def setUp(self):
-        self.window = AppWindow("test", SimulatedInstrument(), (RawPage, LivePage))
+        self.window = AppWindow("test", SimulatedInstrument(), (RawPage, LivePage), "simulated")
         self.raw, self.live = self.window.pages
         self.window.show()
         self.addCleanup(self.close)
