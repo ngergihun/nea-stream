@@ -5,6 +5,7 @@ import sys
 
 from PyQt5 import QtCore, QtGui
 
+# "series" are the colors of curves sharing a plot. Their order keeps neighbors distinct for color-blind users.
 THEMES = {
     "Dark": {
         "frame": "#2d2d30", "panel": "#252526", "editor": "#1e1e1e", "field": "#333337",
@@ -12,6 +13,7 @@ THEMES = {
         "hover": "#3e3e40", "pressed": "#007acc", "selection": "#094771", "selection_text": "#ffffff",
         "accent": "#007acc", "go": "#8ae28a", "stop": "#f48771", "curve": "#4fc3f7", "axis": "#b0b0b0",
         "curve2": "#ffb74d", "marker": "#66e6a3",
+        "series": ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"),
     },
     "Light": {
         "frame": "#eeeef2", "panel": "#f6f6f6", "editor": "#ffffff", "field": "#ffffff",
@@ -19,6 +21,7 @@ THEMES = {
         "hover": "#c9def5", "pressed": "#007acc", "selection": "#cce4f7", "selection_text": "#1e1e1e",
         "accent": "#007acc", "go": "#2f7d32", "stop": "#c62828", "curve": "#0063b1", "axis": "#4a4a4a",
         "curve2": "#b35900", "marker": "#1b7f4b",
+        "series": ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"),
     },
 }
 

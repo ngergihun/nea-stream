@@ -74,6 +74,9 @@ Keep in mind:
 Choose in the **Channels** panel which signals to plot and to save, click **Start live**, then **Record**. *Save
 interval* skips the points in between without averaging them.
 
+All selected amplitudes share one plot, all phases another, and the X, Y, Z and M positions a third. The amplitude
+and phase of a signal have the same color. Click the line of a signal in the legend to hide or show its curve.
+
 ## Saved files
 
 Existing files are never overwritten by automatic recordings.

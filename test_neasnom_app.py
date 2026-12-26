@@ -6,11 +6,13 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from app_ui import AppWindow
 from instrument import SimulatedInstrument
-from live_page import LivePage
+from live_page import PLOT_COLUMN, LivePage, signal_name
+from live_stream import CHANNELS
 from raw_page import RawPage
 
 RAW, LIVE = 0, 1
@@ -91,6 +93,36 @@ class ExclusiveUseTest(unittest.TestCase):
             elapsed = [float(row["elapsed_s"]) for row in csv.DictReader(file)]
         self.assertEqual(elapsed, [round(value, 3) for value in self.raw.peak_history.times])
         self.assertEqual(elapsed, sorted(set(elapsed)))
+
+    def test_live_signals_share_one_plot_per_kind(self):
+        def select(*channels):
+            for channel, item in self.live.channel_items.items():
+                item.setCheckState(PLOT_COLUMN, QtCore.Qt.Checked if channel in channels else QtCore.Qt.Unchecked)
+            return [(plot.getAxis("left").labelText, len(plot.listDataItems())) for plot in self.live.plots]
+
+        def pens():
+            return {channel: (curve.opts["pen"].color().name(), curve.opts["pen"].style())
+                    for channel, curve in self.live.curves.items()}
+
+        self.assertEqual(select("M1A", "O2A", "EA"), [("Amplitude (mV)", 3)])
+        self.assertEqual(select("O2A", "O2P", "M1P", "AveragedZ"),
+                         [("Amplitude (mV)", 1), ("Phase (rad)", 2), ("Position (µm)", 1)])
+        before = pens()
+        self.assertEqual(before["O2A"], before["O2P"])
+        select("O2P", "O3P")
+        self.assertEqual(pens()["O2P"], before["O2P"])  # other channels do not change the color
+        self.assertEqual(select(), [])
+
+        select(*CHANNELS)
+        self.assertEqual(len(set(pens().values())), len({signal_name(channel) for channel in CHANNELS}))
+        self.window.tabs.setCurrentIndex(LIVE)
+        self.live.live_button.click()
+        self.wait(lambda: self.window.instrument.history.total > 5)
+        self.live.draw()
+        times, values = self.window.instrument.history.window(30, CHANNELS)
+        for channel, curve in self.live.curves.items():
+            shown = curve.getOriginalDataset()[1]
+            np.testing.assert_array_equal(shown, values[:len(shown), CHANNELS.index(channel)])
 
 
 if __name__ == "__main__":

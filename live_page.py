@@ -9,13 +9,34 @@ import pyqtgraph as pg
 
 from app_ui import (LEFT, RIGHT, Page, choose_folder, destination_error, folder_row, form_panel, number_box,
                     push_button, show_grid)
-from live_stream import CHANNEL_GROUPS, Recorder, channel_unit
+from live_stream import CHANNEL_GROUPS, CHANNELS, Recorder, channel_unit
 from vs_theme import style_axes
 
 DEFAULT_CHANNELS = ("M1A", "O2A")
 MAX_WINDOW_S = 3600
 REFRESH_MS = 50
 PLOT_COLUMN, SAVE_COLUMN = 1, 2
+PLOT_TITLES = {"mV": "Amplitude", "rad": "Phase", "µm": "Position"}  # one plot per channel_unit()
+LINE_STYLES = (QtCore.Qt.SolidLine, QtCore.Qt.DashLine, QtCore.Qt.DotLine, QtCore.Qt.DashDotLine)
+MIN_PLOT_HEIGHT, LEGEND_WIDTH, LEGEND_ROW_HEIGHT = 200, 90, 24  # pixels
+
+
+def signal_name(channel):
+    """Return the name shared by the amplitude and phase of a signal, e.g. O2 for O2A and O2P."""
+    return channel if channel.startswith("Averaged") else channel[:-1]
+
+
+class LegendLine(pg.ItemSample):
+    """Legend entry with a thicker line than the curve, which would be too thin to recognize its color."""
+
+    def paint(self, painter, *args):
+        if not self.item.isVisible():
+            super().paint(painter, *args)  # icon of a hidden curve
+            return
+        pen = pg.mkPen(self.item.opts["pen"])
+        pen.setWidth(3)
+        painter.setPen(pen)
+        painter.drawLine(0, 11, 20, 11)
 
 
 class LivePage(Page):
@@ -26,7 +47,9 @@ class LivePage(Page):
         self.history = main.instrument.history
         self.live = False
         self.recorder = None
-        self.plots = {}
+        self.plots = []
+        self.curves = {}  # by channel
+        self.pen_slots = {}  # see curve_pen()
         self.last_total = 0
         self.last_data = time.monotonic()
         self.rate_total = 0
@@ -117,36 +140,66 @@ class LivePage(Page):
         else:
             self.main.update_controls()
 
+    def curve_pen(self, channel):
+        """Return the pen of a channel, which it keeps while it is plotted. Amplitude and phase share theirs."""
+        signal = signal_name(channel)
+        if signal not in self.pen_slots:
+            self.pen_slots[signal] = next(slot for slot in range(len(CHANNELS))
+                                          if slot not in self.pen_slots.values())
+        colors = self.colors["series"]
+        repeat, index = divmod(self.pen_slots[signal], len(colors))
+        return pg.mkPen(colors[index], width=1, style=LINE_STYLES[repeat % len(LINE_STYLES)])
+
     def rebuild_plots(self):
-        """One plot per channel, because amplitudes, phases and positions have very different scales."""
+        """One plot per kind of signal, because amplitudes, phases and positions have different units."""
         self.graphics.clear()
-        self.plots = {}
+        self.plots = []
+        self.curves = {}
         channels = self.selected_channels(PLOT_COLUMN)
-        for row, channel in enumerate(channels):
-            plot = self.graphics.addPlot(row=row, col=0)
-            show_grid(plot)
-            plot.setMouseEnabled(x=False)  # the time window sets the x range
-            plot.getAxis("left").setWidth(80)
-            for side in ("left", "bottom"):
-                plot.getAxis(side).enableAutoSIPrefix(False)
-            style_axes(plot, self.colors)
-            plot.setLabel("left", f"{channel.replace('Averaged', '')} ({channel_unit(channel)})")
-            if row == len(channels) - 1:
-                plot.setLabel("bottom", "Time since live start (s)")
-            curve = plot.plot(pen=pg.mkPen(self.colors["curve"], width=1), connect="finite")
-            curve.setDownsampling(auto=True, method="peak")
-            self.plots[channel] = (plot, curve)
-        self.graphics.setMinimumHeight(130 * len(channels))
+        signals = {signal_name(channel) for channel in channels}
+        self.pen_slots = {signal: slot for signal, slot in self.pen_slots.items() if signal in signals}
+        for unit, title in PLOT_TITLES.items():
+            shown = [channel for channel in channels if channel_unit(channel) == unit]
+            if shown:
+                self.add_plot(f"{title} ({unit})", shown)
+        if self.plots:
+            self.plots[-1].setLabel("bottom", "Time since live start (s)")
+        self.graphics.setMinimumHeight(sum(int(plot.minimumHeight()) + 10 for plot in self.plots))
         self.draw()
 
+    def add_plot(self, label, channels):
+        """Add a plot with one curve per channel below the others, and its legend on the right."""
+        row = len(self.plots)
+        plot = self.graphics.addPlot(row=row, col=0)
+        plot.setMinimumHeight(max(MIN_PLOT_HEIGHT, LEGEND_ROW_HEIGHT * len(channels) + 20))  # room for the legend
+        show_grid(plot)
+        plot.setMouseEnabled(x=False)  # the time window sets the x range
+        plot.getAxis("left").setWidth(80)
+        for side in ("left", "bottom"):
+            plot.getAxis(side).enableAutoSIPrefix(False)
+        style_axes(plot, self.colors)
+        plot.setLabel("left", label)
+        legend_area = self.graphics.addViewBox(row=row, col=1, enableMouse=False, enableMenu=False)
+        legend_area.setFixedWidth(LEGEND_WIDTH)
+        legend = pg.LegendItem(labelTextColor=self.colors["text"], sampleType=LegendLine)
+        legend.setParentItem(legend_area)
+        legend.anchor((0, 0), (0, 0))
+        for channel in channels:
+            curve = plot.plot(pen=self.curve_pen(channel), connect="finite")
+            curve.setDownsampling(auto=True, method="peak")
+            legend.addItem(curve, channel.replace("Averaged", ""))
+            self.curves[channel] = curve
+        self.plots.append(plot)
+
     def draw(self, *_):
-        if not self.plots:
+        if not self.curves:
             return
         window = self.time_window.value()
-        times, values = self.history.window(window, self.plots)
+        times, values = self.history.window(window, self.curves)
         start = max(0.0, times[-1] - window) if len(times) else 0.0
-        for index, (plot, curve) in enumerate(self.plots.values()):
+        for plot in self.plots:
             plot.setXRange(start, start + window, padding=0)
+        for index, curve in enumerate(self.curves.values()):
             curve.setData(times, values[:, index])
 
     def refresh(self):
