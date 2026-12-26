@@ -7,12 +7,19 @@ from unittest import mock
 import numpy as np
 
 from acquisition import (FFT_PEAK_HALF_WIDTH, FFT_PEAK_LIMIT, Recording, fft_amplitude, save_peak_recording,
-                         strongest_fft_peaks)
+                         save_recording, strongest_fft_peaks)
 import raw_page
+from sensors import Quantity, Reading
+
+
+SENSORS = [Reading("cryostat", Quantity("temperature_A", "K"), 77.5),
+           Reading("cryostat", Quantity("temperature_B", "K"), float("nan"), "not connected"),
+           Reading("room", Quantity("humidity"), 0.4)]
+LABELS = ["cryostat.temperature_A [K]", "cryostat.temperature_B [K]", "room.humidity"]
 
 
 def recording(samples=100):
-    return Recording(np.arange(samples, dtype=np.float32), "M", 1000.0, 0.1, "2026-01-02T03:04:05+00:00", 77.5, "A")
+    return Recording(np.arange(samples, dtype=np.float32), "M", 1000.0, 0.1, "2026-01-02T03:04:05+00:00", SENSORS)
 
 
 class PeakSelectionTest(unittest.TestCase):
@@ -49,9 +56,28 @@ class PeakTableTest(unittest.TestCase):
         self.assertEqual([row["peakarea2"] for row in rows], ["", "1.0"])
         for row in rows:
             self.assertNotIn(None, row)  # no more values than columns
-            self.assertEqual((row["temperature"], row["captured_at_utc"], row["channel"]),
-                             ("77.5", "2026-01-02T03:04:05+00:00", "M"))
+            self.assertEqual([row[label] for label in LABELS], ["77.5", "", "0.4"])
+            self.assertEqual((row["captured_at_utc"], row["channel"]), ("2026-01-02T03:04:05+00:00", "M"))
             self.assertEqual((row["sample_rate_hz"], row["requested_duration_s"]), ("1000.0", "0.1"))
+
+
+class RawFileTest(unittest.TestCase):
+    def test_npz_holds_one_entry_per_quantity(self):
+        with TemporaryDirectory() as folder:
+            path = os.path.join(folder, "raw.npz")
+            save_recording(path, recording())
+            with np.load(path) as data:
+                self.assertEqual([name for name in data.files if "." in name], LABELS)
+                np.testing.assert_array_equal([data[label] for label in LABELS], [77.5, np.nan, 0.4])
+                np.testing.assert_array_equal(data["samples"], recording().samples)
+
+    def test_csv_header_holds_one_line_per_quantity(self):
+        with TemporaryDirectory() as folder:
+            path = os.path.join(folder, "raw.csv")
+            save_recording(path, recording())
+            with open(path, newline="", encoding="utf-8") as file:
+                header = dict(row for row in csv.reader(file) if row[0].startswith("#"))
+        self.assertEqual([header["# " + label] for label in LABELS], ["77.5", "", "0.4"])
 
 
 class KeepRecordingTest(unittest.TestCase):
@@ -60,14 +86,6 @@ class KeepRecordingTest(unittest.TestCase):
     def setUp(self):
         self.instrument = mock.Mock()
         self.instrument.acquire.return_value = recording()
-        self.instrument.read_temperature.return_value = ("A", 77.5)
-
-    def test_temperature_fails(self):
-        self.instrument.read_temperature.side_effect = TypeError("bad setting")
-        result, fft_plot, _, temperature, error, _ = raw_page.acquire(self.instrument, "M", 1000, 0.1, None)
-        self.assertIs(result, self.instrument.acquire.return_value)
-        self.assertIsNotNone(fft_plot)
-        self.assertEqual((temperature, error), (None, "bad setting"))
 
     def test_analysis_fails(self):
         with mock.patch.object(raw_page, "fft_amplitude", side_effect=MemoryError):

@@ -11,7 +11,8 @@ import numpy as np
 
 from acquisition import Microscope, Recording
 from live_stream import History, MicroscopeStream, SimulatedStream
-from temperature import read_temperature
+from sensor_types import SENSOR_TYPES, SimulatedSensor
+from sensors import SensorSet, load_sensors
 
 
 class Instrument:
@@ -22,17 +23,20 @@ class Instrument:
         self.live = False
         self.microscope = Microscope()
         self.stream = MicroscopeStream(self.history)
+        self.sensors = SensorSet()
 
     def connect(self, sdk_python, host, fingerprint, dll_directory):
-        """Connect and return the controller name."""
+        """Load the sensor settings, connect to the microscope and return the controller name."""
         if sys.platform != "win32":
             raise RuntimeError("The neaSNOM SDK only runs on Windows. Start the app with --demo to try it here.")
+        self.sensors = load_sensors(SENSOR_TYPES)
         return self.microscope.connect(sdk_python, host, fingerprint, dll_directory)
 
     def disconnect(self):
         try:
             self.stop_live()
         finally:
+            self.sensors.close()
             self.microscope.disconnect()
 
     def start_live(self):
@@ -45,14 +49,12 @@ class Instrument:
         self.stream.stop()
 
     def acquire(self, channel, sample_rate, duration):
-        """Record and return raw data."""
+        """Record raw data, then read the sensors, and return both as a Recording."""
         if self.live:
             raise RuntimeError("Stop the live signals before recording raw data.")
-        return self.microscope.acquire(channel, sample_rate, duration)
-
-    def read_temperature(self):
-        """Return (sensor channel, temperature in K)."""
-        return read_temperature()
+        recording = self.microscope.acquire(channel, sample_rate, duration)
+        recording.sensors = self.sensors.read()
+        return recording
 
 
 class SimulatedMicroscope:
@@ -79,9 +81,7 @@ class SimulatedInstrument(Instrument):
         super().__init__()
         self.microscope = SimulatedMicroscope()
         self.stream = SimulatedStream(self.history)
+        self.sensors = SensorSet([SimulatedSensor("simulated", {})])
 
     def connect(self, *_):
         return "SIMULATED DATA"
-
-    def read_temperature(self):
-        return "A", float(np.random.default_rng().normal(295, 0.01))

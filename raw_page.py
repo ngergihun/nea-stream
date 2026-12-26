@@ -132,21 +132,20 @@ class PeakHistoryWindow(QtWidgets.QWidget):
             trace.curve.setData(self.times, trace.values)
 
 
+def sensor_text(readings):
+    """Describe sensor readings with one line per quantity."""
+    return "\n".join(f"{reading.name}: unavailable ({reading.error})" if reading.error
+                     else f"{reading.name}: {reading.value:.7g} {reading.quantity.unit}".rstrip()
+                     for reading in readings) or "No sensors in sensors.ini"
+
+
 def acquire(instrument, channel, rate, duration, locked_frequencies):
     """Record once and analyze the data, outside the GUI thread.
 
-    A failed temperature reading or analysis is reported in the result, so that it never costs the recording.
+    A failed analysis is reported in the result, so that it never costs the recording.
     """
     started = time.monotonic()
     recording = instrument.acquire(channel, rate, duration)
-    try:
-        temperature = instrument.read_temperature()
-    except Exception as exc:
-        temperature = None
-        temperature_error = str(exc) or type(exc).__name__
-    else:
-        recording.temperature_channel, recording.temperature_kelvin = temperature
-        temperature_error = None
     try:
         frequency, amplitude = fft_amplitude(recording.samples, recording.sample_rate)
         frequency_step = frequency[1]
@@ -163,7 +162,7 @@ def acquire(instrument, channel, rate, duration, locked_frequencies):
         fft_error = str(exc) or type(exc).__name__
     else:
         fft_error = None
-    return recording, fft_plot, fft_error, temperature, temperature_error, started
+    return recording, fft_plot, fft_error, started
 
 
 class RawPage(Page):
@@ -205,6 +204,7 @@ class RawPage(Page):
         self.set_content(self.plot_panel())
         self.acquisition_window = self.add_tool_window("Analog dump", self.acquisition_panel(), LEFT)
         self.peaks_window = self.add_tool_window(f"FFT peaks (up to {FFT_PEAK_LIMIT})", self.peaks_panel(), LEFT)
+        self.sensors_window = self.add_tool_window("Sensors", self.sensors_panel(), RIGHT)
         self.repeat_window = self.add_tool_window("Repeated measurements", self.repeat_panel(), RIGHT)
 
     # Layout
@@ -212,7 +212,7 @@ class RawPage(Page):
     def arrange(self, connection):
         self.main.resizeDocks([self.acquisition_window, connection], [270, 260], QtCore.Qt.Horizontal)
         self.main.resizeDocks([self.acquisition_window, self.peaks_window], [100, 500], QtCore.Qt.Vertical)
-        self.main.resizeDocks([connection, self.repeat_window], [100, 500], QtCore.Qt.Vertical)
+        self.main.resizeDocks([connection, self.sensors_window, self.repeat_window], [100, 100, 400], QtCore.Qt.Vertical)
 
     def acquisition_panel(self):
         panel, form = form_panel()
@@ -220,15 +220,20 @@ class RawPage(Page):
         self.channel.addItems(["M", "O", "A", "B"])
         self.rate = number_box(1, 10_000_000, 2_500_000, 0, " samples/s")
         self.duration = number_box(0.001, 10, 1, 3)
-        self.temperature_label = WrappedLabel("Temperature: --")
         note = WrappedLabel(
             "The assumed rate does not configure the DAQ. Confirm it matches the active hardware settings. "
             "A/B require the corresponding installed inputs.")
         form.addRow("Input", self.channel)
         form.addRow("Assumed rate", self.rate)
         form.addRow("Duration", self.duration)
-        form.addRow(self.temperature_label)
         form.addRow(note)
+        return panel
+
+    def sensors_panel(self):
+        panel, form = form_panel()
+        self.sensors_label = WrappedLabel("Read with every recording")
+        self.sensors_label.setTextFormat(QtCore.Qt.PlainText)
+        form.addRow(self.sensors_label)
         return panel
 
     def repeat_panel(self):
@@ -388,7 +393,7 @@ class RawPage(Page):
         self.repeat.setChecked(False)
 
     def acquire(self):
-        self.temperature_label.setText("Temperature: awaiting acquisition")
+        self.sensors_label.setText("Awaiting acquisition")
         locked = self.repeat_locked_frequencies if self.repeat_capture_pending else None
         self.start("acquire", acquire, (self.main.instrument, self.channel.currentText(), self.rate.value(),
                                         self.duration.value(), locked),
@@ -463,13 +468,9 @@ class RawPage(Page):
 
     def on_finished(self, action, result):
         if action == "acquire":
-            recording, fft_plot, fft_error, temperature, temperature_error, started = result
+            recording, fft_plot, fft_error, started = result
             self.recording = recording
-            if temperature_error:
-                self.temperature_label.setText(f"Temperature unavailable: {temperature_error}")
-            else:
-                channel, value = temperature
-                self.temperature_label.setText(f"Temperature input {channel}: {value:.4f} K")
+            self.sensors_label.setText(sensor_text(recording.sensors))
             self.time_curve.set_data(recording.samples, 1 / recording.sample_rate)
             if fft_plot is None:
                 self.fft_decimated.clear()
@@ -488,6 +489,9 @@ class RawPage(Page):
                 message += f" Warning: expected {expected:,} at the assumed rate; dump may be incomplete."
             if fft_error:
                 message += f" FFT unavailable: {fft_error}."
+            failed = [reading.name for reading in recording.sensors if reading.error]
+            if failed:
+                message += f" No reading from {', '.join(failed)}."
             self.show_status(message)
             if self.repeat_capture_pending:
                 self.repeat_capture_pending = False
@@ -525,4 +529,4 @@ class RawPage(Page):
         self.repeat.setChecked(False)
         if action == "acquire":
             self.live.setChecked(False)
-            self.temperature_label.setText("Temperature: unavailable (acquisition failed)")
+            self.sensors_label.setText("Unavailable (acquisition failed)")

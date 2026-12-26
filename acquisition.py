@@ -2,12 +2,12 @@
 
 import asyncio
 import csv
+import math
 import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
 
 import numpy as np
 from scipy.signal import find_peaks
@@ -27,8 +27,7 @@ class Recording:
     sample_rate: float
     requested_duration: float
     captured_at: str
-    temperature_kelvin: Optional[float] = None
-    temperature_channel: Optional[str] = None
+    sensors: list = field(default_factory=list)  # sensors.Reading of every quantity
 
 
 class Microscope:
@@ -238,6 +237,11 @@ def integrate_fft_peaks(amplitude, frequency_step, peaks):
     return result
 
 
+def sensor_columns(recording):
+    """Return {label: value} of all sensor readings, with an empty value for the failed ones."""
+    return {reading.label: "" if math.isnan(reading.value) else reading.value for reading in recording.sensors}
+
+
 def save_peak_recording(path, recording, peaks, first, measurement, elapsed):
     """Add one row to a peak table, creating the file if first; elapsed: time since the sequence started in s."""
     if len(peaks) > FFT_PEAK_LIMIT:
@@ -247,19 +251,20 @@ def save_peak_recording(path, recording, peaks, first, measurement, elapsed):
     with open(path, "x" if first else "r+", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         if first:
-            columns = ["temperature"]
+            columns = []
             for index in range(1, FFT_PEAK_LIMIT + 1):
                 columns.extend((f"peakfreq{index}", f"peak{measurement}{index}"))
-            columns.extend(("captured_at_utc", "elapsed_s", "channel", "sample_rate_hz", "requested_duration_s"))
+            columns.extend(("captured_at_utc", "elapsed_s", "channel", "sample_rate_hz", "requested_duration_s",
+                            *sensor_columns(recording)))
             writer.writerow(columns)
         else:
             file.seek(0, os.SEEK_END)
-        row = [recording.temperature_kelvin]
+        row = []
         for frequency, value in peaks:
             row.extend((frequency, value))
         row.extend([""] * (2 * (FFT_PEAK_LIMIT - len(peaks))))
         row.extend((recording.captured_at, f"{elapsed:.3f}", recording.channel, recording.sample_rate,
-                    recording.requested_duration))
+                    recording.requested_duration, *sensor_columns(recording).values()))
         writer.writerow(row)
 
 
@@ -270,9 +275,7 @@ def save_recording(path, recording, exclusive=False):
                 file, samples=recording.samples, channel=recording.channel,
                 sample_rate_hz=recording.sample_rate, requested_duration_s=recording.requested_duration,
                 captured_at_utc=recording.captured_at,
-                temperature_kelvin=(recording.temperature_kelvin
-                                    if recording.temperature_kelvin is not None else np.nan),
-                temperature_channel=recording.temperature_channel or "",
+                **{reading.label: reading.value for reading in recording.sensors},
             )
     elif path.lower().endswith(".csv"):
         with open(path, "x" if exclusive else "w", newline="", encoding="utf-8") as file:
@@ -283,10 +286,9 @@ def save_recording(path, recording, exclusive=False):
                 ("requested_duration_s", recording.requested_duration),
                 ("captured_at_utc", recording.captured_at),
                 ("sample_count", len(recording.samples)),
-                ("temperature_channel", recording.temperature_channel),
-                ("temperature_kelvin", recording.temperature_kelvin),
+                *sensor_columns(recording).items(),
             ):
-                writer.writerow((f"# {name}", "" if value is None else value))
+                writer.writerow((f"# {name}", value))
             writer.writerow(["sample_index", "time_s_assumed", "raw_value"])
             for index, value in enumerate(recording.samples):
                 writer.writerow((index, index / recording.sample_rate, value))
