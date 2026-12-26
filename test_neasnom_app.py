@@ -1,3 +1,4 @@
+import csv
 import os
 from tempfile import TemporaryDirectory
 import time
@@ -75,6 +76,21 @@ class ExclusiveUseTest(unittest.TestCase):
         self.raw.repeat.click()
         self.window.tabs.setCurrentIndex(LIVE)
         self.assert_enabled(True, self.live.live_button, self.window.connect_button)
+
+    def test_repeated_peaks_are_saved_with_their_time(self):
+        self.raw.duration.setValue(0.01)
+        self.raw.repeat_folder.setText(self.folder.name)
+        self.raw.repeat_name.setText("peaks")
+        self.raw.repeat_period.setValue(0.1)
+        self.raw.repeat_peaks.setChecked(True)
+        self.raw.repeat.click()
+        self.wait(lambda: len(self.raw.peak_history.times) >= 3)
+        self.raw.repeat.click()
+        self.wait(lambda: not self.window.busy)
+        with open(self.raw.saving_path, newline="", encoding="utf-8") as file:
+            elapsed = [float(row["elapsed_s"]) for row in csv.DictReader(file)]
+        self.assertEqual(elapsed, [round(value, 3) for value in self.raw.peak_history.times])
+        self.assertEqual(elapsed, sorted(set(elapsed)))
 
 
 if __name__ == "__main__":

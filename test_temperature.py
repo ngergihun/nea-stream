@@ -22,9 +22,25 @@ class TemperatureTests(unittest.TestCase):
         self.modules.start()
         self.addCleanup(self.modules.stop)
 
+    def config(self, without=None):
+        """Return the path of a test configuration, so that the tests do not depend on the user's own."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "temperature.ini")
+        lines = ("port=COM3", "baudrate=9600", "bytesize=7", "parity=O", "stopbits=1", "timeout=2", "channel=A")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write("\n".join(["[serial]", *(line for line in lines if line.split("=")[0] != without)]))
+        return path
+
+    def test_missing_setting_is_reported(self):
+        for name in ("port", "baudrate", "bytesize", "parity", "stopbits", "timeout", "channel"):
+            with self.subTest(name), self.assertRaisesRegex(RuntimeError, f"'{name}' is missing"):
+                read_temperature(self.config(without=name))
+        self.serial.Serial.assert_not_called()
+
     def test_reads_kelvin_and_status_with_configured_serial_settings(self):
         with mock.patch("temperature.time.sleep") as sleep:
-            self.assertEqual(read_temperature(), ("A", 123.456))
+            self.assertEqual(read_temperature(self.config()), ("A", 123.456))
         self.serial.Serial.assert_called_once_with(
             port="COM3", baudrate=9600, bytesize=7, parity="O", stopbits=1,
             timeout=2, write_timeout=2, xonxoff=False, rtscts=False, dsrdtr=False,
@@ -44,7 +60,7 @@ class TemperatureTests(unittest.TestCase):
             with self.subTest(responses=responses):
                 self.responses = responses[:]
                 with mock.patch("temperature.time.sleep"), self.assertRaisesRegex(RuntimeError, message):
-                    read_temperature()
+                    read_temperature(self.config())
 
     def test_bad_configuration_does_not_open_port(self):
         with tempfile.TemporaryDirectory() as directory:

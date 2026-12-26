@@ -28,18 +28,20 @@ def read_temperature(config_path=CONFIG_PATH):
             config.read_file(file)
         settings = config["serial"]
         port = settings["port"].strip()
-        baudrate = settings.getint("baudrate")
-        bytesize = settings.getint("bytesize")
+        baudrate = int(settings["baudrate"])
+        bytesize = int(settings["bytesize"])
         parity = settings["parity"].strip().upper()
-        stopbits = settings.getfloat("stopbits")
-        timeout = settings.getfloat("timeout")
+        stopbits = float(settings["stopbits"])
+        timeout = float(settings["timeout"])
         channel = settings["channel"].strip().upper()
         if (not port or baudrate <= 0 or bytesize not in (5, 6, 7, 8)
                 or parity not in ("N", "E", "O", "M", "S")
                 or stopbits not in (1, 1.5, 2) or not math.isfinite(timeout)
                 or timeout <= 0 or channel not in ("A", "B")):
             raise ValueError("Invalid serial settings or sensor channel.")
-    except (OSError, UnicodeError, configparser.Error, KeyError, ValueError) as exc:
+    except KeyError as exc:
+        raise RuntimeError(f"Invalid temperature configuration {config_path}: {exc} is missing") from exc
+    except (OSError, UnicodeError, configparser.Error, ValueError) as exc:
         raise RuntimeError(f"Invalid temperature configuration {config_path}: {exc}") from exc
 
     try:

@@ -133,14 +133,17 @@ class PeakHistoryWindow(QtWidgets.QWidget):
 
 
 def acquire(instrument, channel, rate, duration, locked_frequencies):
-    """Record once and analyze the data, outside the GUI thread."""
+    """Record once and analyze the data, outside the GUI thread.
+
+    A failed temperature reading or analysis is reported in the result, so that it never costs the recording.
+    """
     started = time.monotonic()
     recording = instrument.acquire(channel, rate, duration)
     try:
         temperature = instrument.read_temperature()
-    except RuntimeError as exc:
+    except Exception as exc:
         temperature = None
-        temperature_error = str(exc)
+        temperature_error = str(exc) or type(exc).__name__
     else:
         recording.temperature_channel, recording.temperature_kelvin = temperature
         temperature_error = None
@@ -155,9 +158,9 @@ def acquire(instrument, channel, rate, duration, locked_frequencies):
                      for center, height in zip(locked_frequencies, heights)]
         fft_plot = (amplitude, frequency_step, integrate_fft_peaks(amplitude, frequency_step, peaks),
                     locked_frequencies is not None)
-    except ValueError as exc:
+    except Exception as exc:
         fft_plot = None
-        fft_error = str(exc)
+        fft_error = str(exc) or type(exc).__name__
     else:
         fft_error = None
     return recording, fft_plot, fft_error, temperature, temperature_error, started
@@ -496,7 +499,7 @@ class RawPage(Page):
                     self.repeat_pending_peaks = self.filtered_fft_peaks(self.repeat_peak_measurement)
                     save_args = (os.path.join(self.repeat_sequence_folder, filename),
                                  recording, self.repeat_pending_peaks, self.repeat_count == 0,
-                                 self.repeat_peak_measurement)
+                                 self.repeat_peak_measurement, started - self.repeat_sequence_started)
                 else:
                     filename = f"{self.repeat_sequence_prefix}_{self.repeat_count:03d}.npz"
                     save_action, function = "autosave", save_recording

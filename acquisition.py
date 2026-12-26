@@ -17,6 +17,7 @@ from scipy.integrate import trapezoid
 CHANNELS = {"A": "A", "B": "B", "M": "Mechanical", "O": "Optical"}
 ANALOG_DUMP_CHUNK_SIZE = 250_000
 FFT_PEAK_LIMIT = 20
+FFT_PEAK_HALF_WIDTH = 1000.0  # Hz; integration range on each side of a peak and minimum peak spacing
 
 
 @dataclass
@@ -194,7 +195,11 @@ def fft_amplitude(samples, sample_rate):
 
 
 def strongest_fft_peaks(amplitude, frequency_step):
-    """Return strongest local maxima from the full FFT, ordered by frequency."""
+    """Return the strongest local maxima from the full FFT, ordered by frequency.
+
+    Maxima within FFT_PEAK_HALF_WIDTH of a stronger one are skipped. Otherwise the skirt of one broadened peak
+    could use up the limit and hide weaker peaks elsewhere.
+    """
     indices, _ = find_peaks(amplitude)
     if len(amplitude) >= 2:
         endpoints = []
@@ -203,24 +208,22 @@ def strongest_fft_peaks(amplitude, frequency_step):
         if amplitude[-1] > amplitude[-2]:
             endpoints.append(len(amplitude) - 1)
         if endpoints:
-            indices = np.concatenate((indices, np.asarray(endpoints)))
-    if len(indices) > FFT_PEAK_LIMIT:
-        values = amplitude[indices]
-        cutoff = np.partition(values, len(values) - FFT_PEAK_LIMIT)[-FFT_PEAK_LIMIT]
-        stronger = indices[values > cutoff]
-        equal = np.sort(indices[values == cutoff])[:FFT_PEAK_LIMIT - len(stronger)]
-        indices = np.concatenate((stronger, equal))
-    indices = np.sort(indices)
-    return [(float(index * frequency_step), float(amplitude[index])) for index in indices]
+            indices = np.sort(np.concatenate((indices, np.asarray(endpoints))))
+    selected = []
+    while len(indices) and len(selected) < FFT_PEAK_LIMIT:
+        strongest = indices[np.argmax(amplitude[indices])]
+        selected.append(strongest)
+        indices = indices[np.abs(indices - strongest) * frequency_step > FFT_PEAK_HALF_WIDTH]
+    return [(float(index * frequency_step), float(amplitude[index])) for index in sorted(selected)]
 
 
 def integrate_fft_peaks(amplitude, frequency_step, peaks):
-    """Integrate the full FFT amplitude over +/- 1 kHz around each peak."""
+    """Integrate the full FFT amplitude over +/- FFT_PEAK_HALF_WIDTH around each peak."""
     result = []
     max_frequency = (len(amplitude) - 1) * frequency_step
     for frequency, height in peaks:
-        low = max(0.0, frequency - 1000.0)
-        high = min(max_frequency, frequency + 1000.0)
+        low = max(0.0, frequency - FFT_PEAK_HALF_WIDTH)
+        high = min(max_frequency, frequency + FFT_PEAK_HALF_WIDTH)
         if low >= high:
             raise ValueError(f"No FFT data in the integration window around {frequency:.10g} Hz")
         start = max(0, int(np.floor(low / frequency_step)))
@@ -235,7 +238,8 @@ def integrate_fft_peaks(amplitude, frequency_step, peaks):
     return result
 
 
-def save_peak_recording(path, recording, peaks, first, measurement):
+def save_peak_recording(path, recording, peaks, first, measurement, elapsed):
+    """Add one row to a peak table, creating the file if first; elapsed: time since the sequence started in s."""
     if len(peaks) > FFT_PEAK_LIMIT:
         raise ValueError(f"Cannot save more than {FFT_PEAK_LIMIT} FFT peaks.")
     if measurement not in ("area", "height"):
@@ -246,6 +250,7 @@ def save_peak_recording(path, recording, peaks, first, measurement):
             columns = ["temperature"]
             for index in range(1, FFT_PEAK_LIMIT + 1):
                 columns.extend((f"peakfreq{index}", f"peak{measurement}{index}"))
+            columns.extend(("captured_at_utc", "elapsed_s", "channel", "sample_rate_hz", "requested_duration_s"))
             writer.writerow(columns)
         else:
             file.seek(0, os.SEEK_END)
@@ -253,6 +258,8 @@ def save_peak_recording(path, recording, peaks, first, measurement):
         for frequency, value in peaks:
             row.extend((frequency, value))
         row.extend([""] * (2 * (FFT_PEAK_LIMIT - len(peaks))))
+        row.extend((recording.captured_at, f"{elapsed:.3f}", recording.channel, recording.sample_rate,
+                    recording.requested_duration))
         writer.writerow(row)
 
 
