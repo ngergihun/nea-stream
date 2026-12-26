@@ -1,3 +1,4 @@
+from array import array
 import csv
 import os
 from tempfile import TemporaryDirectory
@@ -6,7 +7,8 @@ from unittest import mock
 
 import numpy as np
 
-from acquisition import (FFT_PEAK_HALF_WIDTH, FFT_PEAK_LIMIT, Recording, fft_amplitude, save_peak_recording,
+from acquisition import (ANALOG_DUMP_CHUNK_SIZE, FFT_PEAK_HALF_WIDTH, FFT_PEAK_LIMIT, Microscope, Recording,
+                         asNumpyArray, fft_amplitude, save_peak_recording,
                          save_recording, strongest_fft_peaks)
 import raw_page
 from sensors import Quantity, Reading
@@ -59,6 +61,43 @@ class PeakTableTest(unittest.TestCase):
             self.assertEqual([row[label] for label in LABELS], ["77.5", "", "0.4"])
             self.assertEqual((row["captured_at_utc"], row["channel"]), ("2026-01-02T03:04:05+00:00", "M"))
             self.assertEqual((row["sample_rate_hz"], row["requested_duration_s"]), ("1000.0", "0.1"))
+
+
+class AnalogDumpTest(unittest.TestCase):
+    """Uses array.array in place of .NET arrays, because both give access to their memory in the same way."""
+
+    def acquire(self, available):
+        """Record 300,000 samples, of which only some are available, and return them."""
+        dump = np.arange(available, dtype=np.float32)
+        microscope = Microscope()
+        microscope.context = mock.MagicMock()
+        microscope.signals = mock.Mock()
+        sdk = microscope.context.Microscope
+        sdk.get_IsAnalogDumpEnabled.return_value = False
+        sdk.GetDumpedAnalogIn.side_effect = lambda _signal, low, high: mock.Mock(Result=array("f", dump[low:high]))
+        with mock.patch("acquisition.time.sleep"):
+            samples = microscope.acquire("M", 300_000, 1).samples
+        sdk.set_IsAnalogDumpEnabled.assert_called_with(False)
+        np.testing.assert_array_equal(samples, dump)
+        self.assertEqual(samples.dtype, np.float32)
+
+    def test_joins_chunks(self):
+        self.assertGreater(300_000, ANALOG_DUMP_CHUNK_SIZE)
+        self.acquire(300_000)
+
+    def test_incomplete_dump(self):
+        self.acquire(260_000)
+        self.acquire(ANALOG_DUMP_CHUNK_SIZE)  # the second chunk is empty
+
+    def test_no_samples(self):
+        with self.assertRaisesRegex(RuntimeError, "no samples"):
+            self.acquire(0)
+
+    def test_converted_array_is_a_copy(self):
+        source = array("f", [1, 2])
+        converted = asNumpyArray(source)
+        source[0] = 5
+        np.testing.assert_array_equal(converted, [1, 2])
 
 
 class RawFileTest(unittest.TestCase):

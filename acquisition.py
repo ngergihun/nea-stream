@@ -30,6 +30,11 @@ class Recording:
     sensors: list = field(default_factory=list)  # sensors.Reading of every quantity
 
 
+def asNumpyArray(net_array):
+    """Copy a .NET array of numbers, such as System.Single[], to a numpy array of the same type and shape."""
+    return np.array(memoryview(net_array))  # pythonnet 3 gives direct access to the memory of the .NET array
+
+
 class Microscope:
     def __init__(self):
         self.context = None
@@ -122,7 +127,6 @@ class Microscope:
 
         started = datetime.now(timezone.utc).isoformat()
         signal_name = CHANNELS[channel]
-        from DataConvert import asNumpyArray
 
         signal = getattr(self.signals, signal_name)
         buffers = []
@@ -144,7 +148,7 @@ class Microscope:
             if samples.ndim != 1 or len(samples) > high - low:
                 raise RuntimeError("SDK returned an unexpected analog dump shape or length.")
             if len(samples):
-                buffers.append(np.asarray(samples).copy())
+                buffers.append(samples)
             if len(samples) < high - low:
                 break
 
