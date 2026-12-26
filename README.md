@@ -159,3 +159,7 @@ python -m unittest
 | `sensors.py`, `sensor_types.py` | Generic sensor classes, and the supported hardware |
 | `config_file.py` | Reading and writing `config.ini` |
 | `DataConvert.py` | Conversion between .NET and numpy arrays |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
