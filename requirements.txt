@@ -1,0 +1,9 @@
+# Tested with Python 3.14, PyQt5 5.15.11, pyqtgraph 0.14.0, numpy 2.2.6 and 2.5.5, and scipy 1.18.1.
+PyQt5>=5.15,!=5.15.12  # 5.15.12 does not find its Qt plugins, so the app cannot start (seen on macOS)
+pyqtgraph>=0.13
+numpy
+scipy>=1.6
+pyserial  # Lake Shore 325 sensor
+
+# Needed to connect to a microscope, but not available on PyPI. Install it from its wheel file, see README.md:
+# nea_tools (tested with 0.6.2; also installs pythonnet)
